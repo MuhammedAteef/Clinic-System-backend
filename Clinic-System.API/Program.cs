@@ -34,10 +34,6 @@ if (envFile is not null)
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Railway Dynamic Port
-var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
-builder.WebHost.UseUrls($"http://*:{port}");
-
 builder.Configuration.AddEnvironmentVariables();
 
 var jwtSettings = builder.Configuration.GetSection("JWT");
@@ -138,7 +134,7 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(corsOrigins.ToArray())
               .AllowAnyHeader()
               .AllowAnyMethod()
-              .AllowCredentials(); // Required for HttpOnly cookie auth
+              .AllowCredentials(); 
     });
 });
 
@@ -210,42 +206,36 @@ if (string.IsNullOrWhiteSpace(redisConn))
 
 builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
 {
-    try
+    var uri = new Uri(redisConn);
+
+    var userInfo = uri.UserInfo.Split(':', 2);
+
+    var config = new ConfigurationOptions
     {
-        var uri = new Uri(redisConn);
-        var config = new ConfigurationOptions
-        {
-            AbortOnConnectFail = false,
-            ConnectRetry = 10,
-            ConnectTimeout = 30_000,
-            SyncTimeout = 30_000,
-            ResponseTimeout = 30_000,
-            KeepAlive = 120,
-            DefaultDatabase = 0,
-            Ssl = uri.Scheme.Equals("rediss", StringComparison.OrdinalIgnoreCase),
-            SslProtocols = System.Security.Authentication.SslProtocols.Tls12,
-        };
+        AbortOnConnectFail = false,
+        ConnectRetry = 5,
+        ConnectTimeout = 15000,
+        SyncTimeout = 15000,
+        KeepAlive = 60,
 
-        config.EndPoints.Add(uri.Host, uri.Port);
+        Ssl = uri.Scheme.Equals(
+            "rediss",
+            StringComparison.OrdinalIgnoreCase),
 
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-        {
-            var parts = uri.UserInfo.Split(':', 2);
-            if (parts.Length == 2)
-                config.Password = Uri.UnescapeDataString(parts[1]);
-        }
+        SslProtocols = System.Security.Authentication.SslProtocols.Tls12,
 
-        var connection = ConnectionMultiplexer.Connect(config);
+        User = userInfo.Length > 0
+            ? Uri.UnescapeDataString(userInfo[0])
+            : "default",
 
-        if (!connection.IsConnected)
-            throw new InvalidOperationException("Failed to connect to Redis.");
+        Password = userInfo.Length > 1
+            ? Uri.UnescapeDataString(userInfo[1])
+            : null
+    };
 
-        return connection;
-    }
-    catch (Exception ex)
-    {
-        throw new InvalidOperationException($"Redis connection failed: {ex.Message}", ex);
-    }
+    config.EndPoints.Add(uri.Host, uri.Port);
+
+    return ConnectionMultiplexer.Connect(config);
 });
 
 builder.Services.AddScoped<ICacheService, RedisCacheService>();
